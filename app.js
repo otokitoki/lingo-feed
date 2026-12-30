@@ -3,19 +3,22 @@
 const $ = (q, root=document) => root.querySelector(q);
 const $$ = (q, root=document) => [...root.querySelectorAll(q)];
 const storageKey='lingofeed-v1';
-const defaults={saved:[],words:[],likes:[],days:{},quiz:{total:0,correct:0},theme:'light'};
+const defaults={saved:[],words:[],likes:[],days:{},quiz:{total:0,correct:0},vocabKnown:[],vocabQuiz:{total:0,correct:0},grammarDone:[],theme:'light'};
 let stored={};
 try{stored=JSON.parse(localStorage.getItem(storageKey)||'{}')||{}}catch(e){}
-let state={...defaults,...stored,quiz:{...defaults.quiz,...stored.quiz}};
+let state={...defaults,...stored,quiz:{...defaults.quiz,...stored.quiz},vocabQuiz:{...defaults.vocabQuiz,...stored.vocabQuiz}};
 const topics=Object.entries(TOPICS);
 const labels=['初級','中級','上級'];
 const headings={
 feed:['YOUR DAILY ENGLISH','For you','いつものスクロールを、英語の時間に。'],
 explore:['DISCOVER','Explore','気になる言葉やテーマを見つけよう。'],
+vocab:['VOCABULARY','単語学習','短い例文と一緒に、使える単語を身につけよう。'],
+grammar:['GRAMMAR','文法学習','仕組みを知って、自分で英文を組み立てよう。'],
 saved:['YOUR COLLECTION','Saved','気に入った投稿とフレーズをもう一度。'],
 review:['QUICK PRACTICE','Review','覚えた表現を、1問ずつ確かめよう。'],
 progress:['YOUR JOURNEY','Progress','小さな積み重ねが、英語力になる。']
 };
+let vocabMode='cards',vocabLevel='all',vocabOnlyNew=false,vocabIndex=0,vocabReveal=false,vocabQuestion=null,grammarLevel='all',activeLesson=null,grammarAttempt=null;
 let view='feed',topic='all',level='all',query='',savedTab='posts',limit=8,order=[...POSTS],opened=new Set(),quiz=null,toastTimer;
 // Rotate a curated, finite set each day, so regular visits start with different posts.
 const dayOffset=Math.floor(Date.UTC(new Date().getFullYear(),new Date().getMonth(),new Date().getDate())/86400000)%POSTS.length;
@@ -78,8 +81,64 @@ function reviewHTML(){
 function progressHTML(){
  const max=Math.max(5,...Array.from({length:7},(_,i)=>(state.days[today(i-6)]||[]).length));
  const week=Array.from({length:7},(_,i)=>{let n=(state.days[today(i-6)]||[]).length;let d=new Date();d.setDate(d.getDate()+i-6);return '<div class="day"><strong>'+n+'</strong><div class="bar-slot"><div class="bar" style="--h:'+Math.max(5,n/max*70)+'px"></div></div><span>'+['日','月','火','水','木','金','土'][d.getDay()]+'</span><span>'+d.getDate()+'</span></div>'}).join('');
- return '<div class="stat-grid"><div class="stat"><small>今日読んだ投稿</small><strong>'+reads().length+' / 5</strong></div><div class="stat"><small>連続学習日数</small><strong>'+streak()+' 日</strong></div><div class="stat"><small>累計読了回数</small><strong>'+total()+'</strong></div><div class="stat"><small>保存フレーズ</small><strong>'+state.words.length+'</strong></div></div><div class="panel"><h2 class="section-title">過去7日間</h2><p>「読んだ！」にした投稿の数</p><div class="week">'+week+'</div><p>これまでに触れた異なる投稿： '+allRead()+' 件</p></div><div class="panel" style="margin-top:12px"><h2>続けるコツ</h2><p>毎日5分でも、1つの表現を覚えるだけでも十分。自分のペースで英語に触れよう。</p></div>';
+ return '<div class="stat-grid"><div class="stat"><small>今日読んだ投稿</small><strong>'+reads().length+' / 5</strong></div><div class="stat"><small>連続学習日数</small><strong>'+streak()+' 日</strong></div><div class="stat"><small>累計読了回数</small><strong>'+total()+'</strong></div><div class="stat"><small>保存フレーズ</small><strong>'+state.words.length+'</strong></div></div><div class="panel"><h2 class="section-title">過去7日間</h2><p>「読んだ！」にした投稿の数</p><div class="week">'+week+'</div><p>これまでに触れた異なる投稿： '+allRead()+' 件</p></div><div class="stat-grid" style="margin-top:12px"><div class="stat"><small>覚えた単語</small><strong>'+state.vocabKnown.length+' / '+VOCABULARY.length+'</strong></div><div class="stat"><small>完了した文法</small><strong>'+state.grammarDone.length+' / '+GRAMMAR.length+'</strong></div></div><div class="panel" style="margin-top:12px"><h2>続けるコツ</h2><p>毎日5分でも、1つの表現を覚えるだけでも十分。自分のペースで英語に触れよう。</p></div>';
 }
+function resetVocab(){vocabIndex=0;vocabReveal=false;vocabQuestion=null}
+function vocabPool(){return VOCABULARY.filter(v=>(vocabLevel==='all'||String(v.level)===vocabLevel)&&(!vocabOnlyNew||!state.vocabKnown.includes(v.id)))}
+function levelOptions(selected){return [['all','すべて'],['1','初級'],['2','中級'],['3','上級']].map(([v,n])=>'<option value="'+v+'" '+(selected===v?'selected':'')+'>'+n+'</option>').join('')}
+function newVocabQuestion(){
+ const pool=vocabPool();
+ if(!pool.length){vocabQuestion=null;return}
+ const other=pool.filter(v=>v.id!==vocabQuestion?.word.id),word=shuffle(other.length?other:pool)[0];
+ vocabQuestion={word,options:shuffle([word.meaning,...word.wrong]),answer:null};
+}
+function vocabHTML(){
+ const count=VOCABULARY.filter(v=>state.vocabKnown.includes(v.id)).length,pool=vocabPool();
+ const top='<section class="study-summary panel"><div><span class="mini-label">YOUR WORDS</span><h2>'+count+' <span>/ '+VOCABULARY.length+' 単語</span></h2><p>覚えた単語はこの端末に記録されます。</p></div><div class="study-meter"><div class="study-meter-bar" style="width:'+Math.round(count/VOCABULARY.length*100)+'%"></div></div></section>'+
+ '<div class="study-controls"><div class="section-tabs study-tabs"><button class="topic '+(vocabMode==='cards'?'active':'')+'" data-vocab-mode="cards" aria-pressed="'+(vocabMode==='cards')+'">単語カード</button><button class="topic '+(vocabMode==='quiz'?'active':'')+'" data-vocab-mode="quiz" aria-pressed="'+(vocabMode==='quiz')+'">クイズ</button></div><label class="level-label">難易度 <select id="vocabLevel">'+levelOptions(vocabLevel)+'</select></label></div><label class="study-checkbox"><input type="checkbox" id="vocabOnlyNew" '+(vocabOnlyNew?'checked':'')+'> 未習得の単語のみ</label>';
+ if(!pool.length)return top+'<div class="empty"><h2>すべて覚えました！</h2><p>ほかの難易度を選ぶか、未習得の絞り込みを解除しましょう。</p></div>';
+ if(vocabMode==='quiz'){
+  if(!vocabQuestion||!pool.some(v=>v.id===vocabQuestion.word.id))newVocabQuestion();
+  const q=vocabQuestion,w=q.word,answered=q.answer!==null,correct=answered&&q.options[q.answer]===w.meaning;
+  return top+'<div class="quiz-card study-quiz"><span class="mini-label">WORD QUIZ</span><h2 lang="en">'+esc(w.word)+'</h2><p>'+w.pos+' · '+labels[w.level-1]+' — 意味を選ぼう</p><div class="quiz-options">'+q.options.map((o,i)=>'<button class="quiz-option '+(answered&&o===w.meaning?'correct':'')+' '+(answered&&i===q.answer&&!correct?'wrong':'')+'" data-vocab-answer="'+i+'" '+(answered?'disabled':'')+'>'+esc(o)+'</button>').join('')+'</div>'+
+   (answered?'<div class="quiz-feedback"><strong>'+(correct?'正解！':'もう一度覚えよう！')+'</strong><br>'+esc(w.meaning)+'<br><span lang="en">'+esc(w.example)+'</span><br>'+esc(w.ja)+'</div><button class="primary" data-vocab-nextquiz>次の問題 →</button>':'')+'<p>クイズ正解 '+state.vocabQuiz.correct+' / '+state.vocabQuiz.total+' 問</p></div>';
+ }
+ vocabIndex=Math.max(0,Math.min(vocabIndex,pool.length-1));
+ const w=pool[vocabIndex],known=state.vocabKnown.includes(w.id);
+ return top+'<article class="study-card panel"><div class="study-top"><span class="mini-label">FLASHCARD</span><span class="post-tag">'+(vocabIndex+1)+' / '+pool.length+'</span></div><div class="word-focus"><span class="word-pos">'+esc(w.pos)+' · '+labels[w.level-1]+'</span><h2 lang="en">'+esc(w.word)+'</h2><button class="pill-button" data-vocab-speak aria-label="単語の発音を聞く">♪ 発音を聞く</button></div><div class="study-example"><p class="mini-label">EXAMPLE</p><p lang="en">'+esc(w.example)+'</p></div>'+
+  (vocabReveal?'<div class="study-meaning"><span class="mini-label">MEANING</span><h3>'+esc(w.meaning)+'</h3><p>'+esc(w.ja)+'</p><small>'+esc(w.tip)+'</small></div>':'<button class="reveal-word" data-vocab-reveal>意味・日本語訳を見る <span>⌄</span></button>')+
+  '<div class="study-nav"><button class="pill-button" data-vocab-prev '+(vocabIndex===0?'disabled':'')+'>← 前へ</button><button class="pill-button '+(known?'known-button':'')+'" data-vocab-known aria-pressed="'+known+'">'+(known?'✓ 覚えた':'覚えた！')+'</button><button class="primary" data-vocab-next>次へ →</button></div></article>';
+}
+function grammarHTML(){
+ const completed=GRAMMAR.filter(g=>state.grammarDone.includes(g.id)).length;
+ if(!activeLesson){
+  const lessons=GRAMMAR.filter(g=>grammarLevel==='all'||String(g.level)===grammarLevel);
+  return '<section class="study-summary panel"><div><span class="mini-label">YOUR GRAMMAR</span><h2>'+completed+' <span>/ '+GRAMMAR.length+' レッスン</span></h2><p>説明を読んで、2問のクイズに挑戦。</p></div><div class="study-meter"><div class="study-meter-bar" style="width:'+Math.round(completed/GRAMMAR.length*100)+'%"></div></div></section><div class="study-controls"><strong>レッスン一覧</strong><label class="level-label">難易度 <select id="grammarLevel">'+levelOptions(grammarLevel)+'</select></label></div><div class="grammar-list">'+lessons.map(g=>'<button class="grammar-row" data-grammar-open="'+g.id+'"><span class="grammar-icon '+(state.grammarDone.includes(g.id)?'done':'')+'">'+(state.grammarDone.includes(g.id)?'✓':'文')+'</span><span class="grammar-info"><strong>'+esc(g.title)+'</strong><small>'+esc(g.category)+' · '+labels[g.level-1]+'</small></span><span class="grammar-status">'+(state.grammarDone.includes(g.id)?'完了':'2問')+' <span aria-hidden="true">›</span></span></button>').join('')+'</div>';
+ }
+ const g=activeLesson,a=grammarAttempt,q=g.questions[a.index],answered=a.answer!==null,correct=answered&&a.answer===q[2],finished=a.finished;
+ return '<button class="text-button grammar-back" data-grammar-back>← レッスン一覧に戻る</button><section class="panel grammar-lesson"><div class="study-top"><span class="mini-label">'+esc(g.category.toUpperCase())+'</span><span class="post-tag">'+labels[g.level-1]+'</span></div><h2>'+esc(g.title)+'</h2><p class="grammar-explanation">'+esc(g.explanation)+'</p><div class="grammar-pattern"><span class="mini-label">PATTERN</span><strong>'+esc(g.pattern)+'</strong></div><div class="grammar-examples">'+g.examples.map((r,i)=>'<div><p lang="en">'+esc(r[0])+'</p><small>'+esc(r[1])+'</small><button class="action" data-grammar-speak="'+i+'" aria-label="例文を読み上げる">♪ 聞く</button></div>').join('')+'</div></section>'+
+ (finished?'<div class="quiz-card study-quiz"><span class="mini-label">LESSON COMPLETE</span><h2>'+(a.correct===g.questions.length?'🎉 全問正解！':'おさらいしよう')+'</h2><p>'+a.correct+' / '+g.questions.length+' 問正解'+(a.correct===g.questions.length?' · 学習記録に保存しました。':' · 解説を確認して、もう一度挑戦できます。')+'</p><div class="study-nav"><button class="pill-button" data-grammar-retry>もう一度</button><button class="primary" data-grammar-back>一覧へ戻る</button></div></div>':
+ '<div class="quiz-card study-quiz"><div class="study-top"><span class="mini-label">CHECK YOUR UNDERSTANDING</span><span class="post-tag">'+(a.index+1)+' / '+g.questions.length+'</span></div><h2 class="grammar-question">'+esc(q[0])+'</h2><div class="quiz-options">'+q[1].map((o,i)=>'<button class="quiz-option '+(answered&&i===q[2]?'correct':'')+' '+(answered&&i===a.answer&&!correct?'wrong':'')+'" data-grammar-answer="'+i+'" '+(answered?'disabled':'')+'>'+esc(o)+'</button>').join('')+'</div>'+(answered?'<div class="quiz-feedback"><strong>'+(correct?'正解！':'正解は「'+esc(q[1][q[2]])+'」')+'</strong><br>'+esc(q[3])+'</div><button class="primary" data-grammar-next>'+(a.index+1===g.questions.length?'結果を見る':'次の問題 →')+'</button>':'')+'</div>');
+}
+function resetGrammar(){grammarAttempt={index:0,answer:null,correct:0,finished:false}}
+function handleStudyClick(btn){
+ const d=btn.dataset;
+ if(d.vocabMode){vocabMode=d.vocabMode;vocabQuestion=null;vocabReveal=false;render();return true}
+ if(btn.hasAttribute('data-vocab-reveal')){vocabReveal=true;render();return true}
+ if(btn.hasAttribute('data-vocab-speak')){const w=vocabPool()[vocabIndex];if(w)speak(w.word);return true}
+ if(btn.hasAttribute('data-vocab-known')){const pool=vocabPool(),w=pool[vocabIndex];if(w){const a=toggle(state.vocabKnown,w.id);save();toast(a?'単語を覚えたリストに追加しました':'覚えた単語から解除しました');if(vocabOnlyNew){vocabReveal=false;vocabQuestion=null;vocabIndex=Math.min(vocabIndex,Math.max(0,vocabPool().length-1))}}render();return true}
+ if(btn.hasAttribute('data-vocab-prev')||btn.hasAttribute('data-vocab-next')){let pool=vocabPool();if(pool.length)vocabIndex=btn.hasAttribute('data-vocab-prev')?Math.max(0,vocabIndex-1):(vocabIndex+1)%pool.length;vocabReveal=false;render();return true}
+ if(d.vocabAnswer!==undefined&&vocabQuestion&&vocabQuestion.answer===null){const n=Number(d.vocabAnswer);if(n>=0&&n<vocabQuestion.options.length){vocabQuestion.answer=n;state.vocabQuiz.total++;if(vocabQuestion.options[n]===vocabQuestion.word.meaning)state.vocabQuiz.correct++;save();render()}return true}
+ if(btn.hasAttribute('data-vocab-nextquiz')){newVocabQuestion();render();return true}
+ if(d.grammarOpen){activeLesson=GRAMMAR.find(g=>g.id===d.grammarOpen)||null;resetGrammar();render();window.scrollTo({top:0,behavior:'instant'});return true}
+ if(btn.hasAttribute('data-grammar-back')){activeLesson=null;grammarAttempt=null;render();window.scrollTo({top:0,behavior:'instant'});return true}
+ if(d.grammarSpeak!==undefined&&activeLesson){let ex=activeLesson.examples[Number(d.grammarSpeak)];if(ex)speak(ex[0]);return true}
+ if(d.grammarAnswer!==undefined&&activeLesson&&grammarAttempt&&!grammarAttempt.finished&&grammarAttempt.answer===null){let n=Number(d.grammarAnswer),q=activeLesson.questions[grammarAttempt.index];if(n>=0&&n<q[1].length){grammarAttempt.answer=n;if(n===q[2])grammarAttempt.correct++;render()}return true}
+ if(btn.hasAttribute('data-grammar-next')&&activeLesson&&grammarAttempt&&grammarAttempt.answer!==null){let a=grammarAttempt;if(a.index+1===activeLesson.questions.length){a.finished=true;if(a.correct===activeLesson.questions.length&&!state.grammarDone.includes(activeLesson.id)){state.grammarDone.push(activeLesson.id);save()}}else{a.index++;a.answer=null}render();return true}
+ if(btn.hasAttribute('data-grammar-retry')){resetGrammar();render();return true}
+ return false;
+}
+
 function render(keepInput=false){
  const h=headings[view];$('#eyebrow').textContent=h[0];$('#pageTitle').innerHTML=h[1]+'<span class="dot">.</span>';$('#pageDesc').textContent=h[2];
  $$('#main .page-head #refreshBtn').forEach(b=>b.hidden=view!=='feed'&&view!=='explore');
@@ -93,6 +152,8 @@ function render(keepInput=false){
   $('#searchResults').innerHTML=resultList(filtered());
  }else if(view==='saved')content.innerHTML=savedHTML();
  else if(view==='review')content.innerHTML=reviewHTML();
+ else if(view==='vocab')content.innerHTML=vocabHTML();
+ else if(view==='grammar')content.innerHTML=grammarHTML();
  else content.innerHTML=progressHTML();
  updateStats();
 }
@@ -103,6 +164,7 @@ document.addEventListener('click',e=>{
  const btn=e.target.closest('button,a.brand');if(!btn)return;
  if(btn.matches('a.brand')){e.preventDefault();navigate('feed');return}
  if(btn.dataset.view){navigate(btn.dataset.view);return}
+ if(handleStudyClick(btn))return;
  if(btn.dataset.topic){topic=btn.dataset.topic;limit=8;if(view!=='feed'&&view!=='explore')navigate('feed');else render(view==='explore');return}
  if(btn.dataset.savedtab){savedTab=btn.dataset.savedtab;render();return}
  if(btn.hasAttribute('data-more')){const old=limit;limit+=8;render(view==='explore');const items=$$('.post');if(items[old])items[old].scrollIntoView({block:'start'});return}
@@ -122,6 +184,7 @@ document.addEventListener('click',e=>{
  save();
  if(view==='saved'&&(act==='save'||act==='word'))render();else refreshPost(p);
 });
+document.addEventListener('change',e=>{if(e.target.id==='vocabLevel'){vocabLevel=e.target.value;resetVocab();render()}else if(e.target.id==='vocabOnlyNew'){vocabOnlyNew=e.target.checked;resetVocab();render()}else if(e.target.id==='grammarLevel'){grammarLevel=e.target.value;render()}});
 $('#levelSelect').addEventListener('change',e=>{level=e.target.value;limit=8;render(view==='explore')});
 document.addEventListener('input',e=>{if(e.target.id==='searchInput'){query=e.target.value;limit=8;render(true)}});
 window.addEventListener('popstate',()=>navigate(location.hash.slice(1),true));

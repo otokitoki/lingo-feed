@@ -15,6 +15,8 @@
       <nav class="navigation" aria-label="メインナビゲーション">
         <button class="nav-btn active" data-view="feed"><span class="nav-icon">⌂</span><span>フィード</span></button>
         <button class="nav-btn" data-view="explore"><span class="nav-icon">⌕</span><span>見つける</span></button>
+        <button class="nav-btn" data-view="vocab"><span class="nav-icon">Aa</span><span>単語学習</span></button>
+        <button class="nav-btn" data-view="grammar"><span class="nav-icon">文</span><span>文法学習</span></button>
         <button class="nav-btn" data-view="saved"><span class="nav-icon">⌑</span><span>保存済み</span><span class="nav-count" id="saveCount" hidden>0</span></button>
         <button class="nav-btn" data-view="review"><span class="nav-icon">◎</span><span>復習</span></button>
         <button class="nav-btn" data-view="progress"><span class="nav-icon">▥</span><span>学習記録</span></button>
@@ -51,10 +53,11 @@
     </aside>
   </div>
   <nav class="mobile-nav" aria-label="モバイルナビゲーション">
-    <button data-view="feed" class="active"><span>⌂</span>フィード</button><button data-view="explore"><span>⌕</span>見つける</button><button data-view="saved"><span>⌑</span>保存済み</button><button data-view="review"><span>◎</span>復習</button><button data-view="progress"><span>▥</span>記録</button>
+    <button data-view="feed" class="active"><span>⌂</span>フィード</button><button data-view="explore"><span>⌕</span>見つける</button><button data-view="vocab"><span>Aa</span>単語</button><button data-view="grammar"><span>文</span>文法</button><button data-view="saved"><span>⌑</span>保存済み</button><button data-view="review"><span>◎</span>復習</button><button data-view="progress"><span>▥</span>記録</button>
   </nav>
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="posts.js"></script>
+  <script src="study.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
